@@ -1,21 +1,21 @@
-import stdlib::http::client;
-import stdlib::http;
-import stdlib::json;
-import stdlib::time;
-import glicord::model;
+import stdlib::http::client::*;
+import stdlib::http::*;
+import stdlib::json::*;
+import stdlib::time::*;
+import model::*;
 
-const DISCORD_API_BASE: string = "https://discord.com/api/v10";
-const DEFAULT_USER_AGENT: string = "DiscordBot (https://github.com/Murilinho145SG/glicord, 0.1.0)";
+pub const DISCORD_API_BASE: string = "https://discord.com/api/v10";
+pub const DEFAULT_USER_AGENT: string = "DiscordBot (https://github.com/Murilinho145SG/glicord, 0.1.0)";
 
 // Persistent REST client. One per bot — keep it around. Cheap to
 // construct but each request still pays a fresh TCP/TLS handshake
 // under the hood until stdlib::http::client gains keep-alive.
 pub struct RestClient {
-    token: string,
-    user_agent: string,
-    base_url: string,
-    http: *HttpClient,
-    max_retries: i32,
+    pub token: string,
+    pub user_agent: string,
+    pub base_url: string,
+    pub http: *HttpClient,
+    pub max_retries: i32,
 }
 
 impl RestClient {

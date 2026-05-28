@@ -4,13 +4,13 @@ import stdlib::json;
 // are kept on the raw `*JsonValue` event payload until a caller needs
 // them.
 pub struct User {
-    id: string,
-    username: string,
-    discriminator: ?string,
-    global_name: ?string,
-    avatar: ?string,
-    bot: ?bool,
-    system: ?bool,
+    pub id: string,
+    pub username: string,
+    pub discriminator: ?string,
+    pub global_name: ?string,
+    pub avatar: ?string,
+    pub bot: ?bool,
+    pub system: ?bool,
 }
 
 impl User {
@@ -47,13 +47,13 @@ impl User {
 // A guild text/voice/etc channel. `kind` matches Discord's channel
 // type enum (0 GUILD_TEXT, 1 DM, 2 GUILD_VOICE, ...).
 pub struct Channel {
-    id: string,
-    kind: i32,
-    name: ?string,
-    guild_id: ?string,
-    parent_id: ?string,
-    topic: ?string,
-    nsfw: ?bool,
+    pub id: string,
+    pub kind: i32,
+    pub name: ?string,
+    pub guild_id: ?string,
+    pub parent_id: ?string,
+    pub topic: ?string,
+    pub nsfw: ?bool,
 }
 
 impl Channel {
@@ -91,13 +91,13 @@ impl Channel {
 // almost every consumer wants it; `member`, `mentions`, `embeds`,
 // `attachments` live on the raw event JSON for now.
 pub struct Message {
-    id: string,
-    channel_id: string,
-    guild_id: ?string,
-    author: User,
-    content: string,
-    tts: ?bool,
-    pinned: ?bool,
+    pub id: string,
+    pub channel_id: string,
+    pub guild_id: ?string,
+    pub author: User,
+    pub content: string,
+    pub tts: ?bool,
+    pub pinned: ?bool,
 }
 
 impl Message {
@@ -138,10 +138,23 @@ impl Message {
 // READY payload — the first event after IDENTIFY succeeds. Holds the
 // session bookkeeping the shard needs to RESUME on disconnect.
 pub struct Ready {
-    v: i32,
-    session_id: string,
-    resume_gateway_url: string,
-    application_id: ?string,
+    pub v: i32,
+    pub session_id: string,
+    pub resume_gateway_url: string,
+    pub application_id: ?string,
+}
+
+// Pull the nested `application.id` field out of a READY payload.
+// Returns `none()` when the field is missing or not a string. Lives at
+// module scope so it returns `some(...)` in a return position — the
+// codegen mishandles `some(...)` in any other position (assignment,
+// struct-literal arg) and emits an undeclared C symbol.
+fn _ready_app_id(v: *JsonValue) -> ?string {
+    let app: *JsonValue = v.get("application");
+    if ((app == null) || (app.kind != JSON_OBJECT)) { return none(); }
+    let id: *JsonValue = app.get("id");
+    if ((id == null) || (id.kind != JSON_STRING)) { return none(); }
+    return some(id.s);
 }
 
 impl Ready {
@@ -149,15 +162,12 @@ impl Ready {
         if ((v == null) || (v.kind != JSON_OBJECT)) {
             return err("ready: not an object");
         }
-        let app_id: ?string = none();
-        let app: *JsonValue = v.get("application");
-        if ((app != null) && (app.kind == JSON_OBJECT)) {
-            let id: *JsonValue = app.get("id");
-            if ((id != null) && (id.kind == JSON_STRING)) {
-                app_id = some(id.s);
-            }
-        }
-        return ok(Ready { v: v.get_int("v")?, session_id: v.get_string("session_id")?, resume_gateway_url: v.get_string("resume_gateway_url")?, application_id: app_id });
+        return ok(Ready {
+            v:                  v.get_int("v")?,
+            session_id:         v.get_string("session_id")?,
+            resume_gateway_url: v.get_string("resume_gateway_url")?,
+            application_id:     _ready_app_id(v),
+        });
     }
 
     fn to_json(self: *Ready) -> *JsonValue {

@@ -1,8 +1,8 @@
-import stdlib::json;
-import stdlib::net::ws;
-import stdlib::sync;
-import stdlib::time;
-import glicord::model;
+import stdlib::json::*;
+import stdlib::net::ws::*;
+import stdlib::sync::*;
+import stdlib::time::*;
+import model::*;
 
 pub struct Intents {}
 
@@ -147,10 +147,10 @@ impl OpCode {
 // `Shard.last_seq`). `data` is the parsed JSON payload — the whole
 // frame for control frames, the dispatch `d` object for dispatches.
 pub struct GatewayEvent {
-    kind: string,
-    seq: i32,
-    data: *JsonValue,
-    close_code: i32,
+    pub kind: string,
+    pub seq: i32,
+    pub data: *JsonValue,
+    pub close_code: i32,
 }
 
 impl GatewayEvent {
@@ -201,14 +201,14 @@ impl GatewayEvent {
 // guarded by `lock` (write-side) and `seq` (atomic, read-side hot
 // path for resumes).
 pub struct Shard {
-    token: string,
-    intents: i32,
-    events: chan<*GatewayEvent>,
-    seq: *Atomic,
-    session_id: string,
-    resume_url: string,
-    interval_ms: i32,
-    running: *Atomic,
+    pub token: string,
+    pub intents: i32,
+    pub events: chan<*GatewayEvent>,
+    pub seq: *Atomic,
+    pub session_id: string,
+    pub resume_url: string,
+    pub interval_ms: i32,
+    pub running: *Atomic,
     ws: *WebSocket,
     lock: *Mutex<i32>,
 }
@@ -463,14 +463,9 @@ fn _route_payload(s: *Shard, p: *JsonValue) {
     let op: i32 = op_r.val;
     if (op == OpCode::hello()) {
         let d: *JsonValue = p.get("d");
-        let hb: !i32;
         if (d != null) {
-            hb = d.get_int("heartbeat_interval");
-        } else {
-            hb = err("hello: missing d");
-        }
-        if hb.ok {
-            s.interval_ms = hb.val;
+            let hb: !i32 = d.get_int("heartbeat_interval");
+            if hb.ok { s.interval_ms = hb.val; }
         }
         let ev: *GatewayEvent = (malloc(sizeof(GatewayEvent)) as *GatewayEvent);
         ev.kind = "__hello__";
