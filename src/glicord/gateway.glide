@@ -1,0 +1,458 @@
+import stdlib::json;
+import stdlib::net::ws;
+import stdlib::sync;
+import stdlib::time;
+import glicord::model;
+
+pub struct Intents {}
+
+impl Intents {
+    pub fn guilds() -> i32 {
+        return 1;
+    }
+
+    pub fn guild_members() -> i32 {
+        return 2;
+    }
+
+    pub fn guild_moderation() -> i32 {
+        return 4;
+    }
+
+    pub fn guild_emojis_and_stickers() -> i32 {
+        return 8;
+    }
+
+    pub fn guild_integrations() -> i32 {
+        return 16;
+    }
+
+    pub fn guild_webhooks() -> i32 {
+        return 32;
+    }
+
+    pub fn guild_invites() -> i32 {
+        return 64;
+    }
+
+    pub fn guild_voice_states() -> i32 {
+        return 128;
+    }
+
+    pub fn guild_presences() -> i32 {
+        return 256;
+    }
+
+    pub fn guild_messages() -> i32 {
+        return 512;
+    }
+
+    pub fn guild_message_reactions() -> i32 {
+        return 1024;
+    }
+
+    pub fn guild_message_typing() -> i32 {
+        return 2048;
+    }
+
+    pub fn direct_messages() -> i32 {
+        return 4096;
+    }
+
+    pub fn direct_message_reactions() -> i32 {
+        return 8192;
+    }
+
+    pub fn direct_message_typing() -> i32 {
+        return 16384;
+    }
+
+    pub fn message_content() -> i32 {
+        return 32768;
+    }
+
+    pub fn guild_scheduled_events() -> i32 {
+        return 65536;
+    }
+
+    pub fn auto_moderation_config() -> i32 {
+        return 1048576;
+    }
+
+    pub fn auto_moderation_execution() -> i32 {
+        return 2097152;
+    }
+}
+
+pub struct OpCode {}
+
+impl OpCode {
+    pub fn dispatch() -> i32 {
+        return 0;
+    }
+
+    pub fn heartbeat() -> i32 {
+        return 1;
+    }
+
+    pub fn identify() -> i32 {
+        return 2;
+    }
+
+    pub fn presence_update() -> i32 {
+        return 3;
+    }
+
+    pub fn voice_state_update() -> i32 {
+        return 4;
+    }
+
+    pub fn resume() -> i32 {
+        return 6;
+    }
+
+    pub fn reconnect() -> i32 {
+        return 7;
+    }
+
+    pub fn request_guild_members() -> i32 {
+        return 8;
+    }
+
+    pub fn invalid_session() -> i32 {
+        return 9;
+    }
+
+    pub fn hello() -> i32 {
+        return 10;
+    }
+
+    pub fn heartbeat_ack() -> i32 {
+        return 11;
+    }
+}
+
+// One inbound gateway event. `kind` is the dispatch event name (e.g.
+// `"MESSAGE_CREATE"`, `"GUILD_CREATE"`) for OP 0 dispatches, or one
+// of the synthetic strings below for control frames:
+// 
+// * `"__closed__"` — connection went away, see `close_code`.
+// * `"__hello__"` — gateway sent OP 10 with `heartbeat_interval`.
+// * `"__ready__"` — READY has been received and the shard has a
+//   resumable session (also delivered as a regular `"READY"` dispatch).
+// * `"__reconnect__"` — server asked us to reconnect (OP 7).
+// * `"__invalid_session__"` — OP 9, with `resumable` in `data.d`.
+// 
+// `seq` is the gateway sequence number for resumes (mirrored to
+// `Shard.last_seq`). `data` is the parsed JSON payload — the whole
+// frame for control frames, the dispatch `d` object for dispatches.
+pub struct GatewayEvent {
+    kind: string,
+    seq: i32,
+    data: *JsonValue,
+    close_code: i32,
+}
+
+// One Discord gateway connection. Constructed via `Shard::connect`;
+// the consumer drains `shard.events` until it sees `"__closed__"`.
+// 
+// Threading: the shard struct itself is shared between the user
+// thread and two background OS threads. Field reads/writes are
+// guarded by `lock` (write-side) and `seq` (atomic, read-side hot
+// path for resumes).
+pub struct Shard {
+    token: string,
+    intents: i32,
+    events: chan<*GatewayEvent>,
+    seq: *Atomic,
+    session_id: string,
+    resume_url: string,
+    interval_ms: i32,
+    running: *Atomic,
+    ws: *WebSocket,
+    lock: *Mutex<i32>,
+}
+
+impl Shard {
+    pub fn connect(token: string, intents: i32) -> !*Shard {
+        return _shard_open(token, intents, "wss://gateway.discord.gg/?v=10&encoding=json", "", "", 0, true);
+    }
+
+    pub fn resume(token: string, intents: i32, resume_url: string, session_id: string, last_seq: i32) -> !*Shard {
+        let url: string = resume_url.concat("/?v=10&encoding=json");
+        return _shard_open(token, intents, url, session_id, resume_url, last_seq, false);
+    }
+
+    pub fn send(self: *Shard, payload: *JsonValue) -> !i32 {
+        let s: string = payload.emit();
+        self.lock.lock();
+        defer self.lock.unlock();
+        if (self.ws == null) {
+            return err("shard: closed");
+        }
+        return self.ws.send_text(s);
+    }
+
+    pub fn heartbeat(self: *Shard) -> !i32 {
+        let seq: i64 = self.seq.load();
+        let env: *JsonValue = JsonValue::object();
+        env.obj_set("op", JsonValue::int(OpCode::heartbeat()));
+        if (seq == 0) {
+            env.obj_set("d", JsonValue::null());
+        } else {
+            env.obj_set("d", JsonValue::int((seq as i32)));
+        }
+        return self.send(env);
+    }
+
+    pub fn close(self: *Shard) {
+        self.lock.lock();
+        let ws: *WebSocket = self.ws;
+        self.ws = (null as *WebSocket);
+        self.lock.unlock();
+        self.running.store(0);
+        if (ws != null) {
+            ws.close(1000, "bye");
+        }
+    }
+}
+
+// Ownership of `ev_chan` transfers to the returned `*Shard` on the ok
+// path, which closes it from `Shard::close`. The err paths close it
+// explicitly. The lint can't model ownership transfer through a
+// struct field — suppress.
+@allow("chan-leak")
+fn _shard_open(token: string, intents: i32, url: string, session_id: string, resume_url: string, last_seq: i32, do_identify: bool) -> !*Shard {
+    let conn: !*WebSocket = WebSocket::connect(url);
+    if (!conn.ok) {
+        return err(conn.err);
+    }
+    let ws: *WebSocket = conn.val;
+    let ev_chan: chan<*GatewayEvent> = make_chan(64);
+    let s: *Shard = (malloc(sizeof(Shard)) as *Shard);
+    s.token = token;
+    s.intents = intents;
+    s.events = ev_chan;
+    s.seq = Atomic::new((last_seq as i64));
+    s.session_id = session_id;
+    s.resume_url = resume_url;
+    s.interval_ms = 0;
+    s.running = Atomic::new(1);
+    s.ws = ws;
+    s.lock = Mutex::new(0);
+    if do_identify {
+        let id_payload: *JsonValue = _build_identify(token, intents);
+        let w: !i32 = s.send(id_payload);
+        if (!w.ok) {
+            s.running.store(0);
+            ws.close(1000, "identify-failed");
+            ev_chan.close();
+            return err(w.err);
+        }
+    } else {
+        let res_payload: *JsonValue = _build_resume(token, session_id, last_seq);
+        let w: !i32 = s.send(res_payload);
+        if (!w.ok) {
+            s.running.store(0);
+            ws.close(1000, "resume-failed");
+            ev_chan.close();
+            return err(w.err);
+        }
+    }
+    // Real OS threads — `ws.recv()` reads sync over TLS, which would
+    // park the M:N worker if we used `spawn`. Mirrors stdlib::http's
+    // `https_listen` pattern for the TLS dispatch loop.
+    spawn_thread _reader_loop(s);
+    spawn_thread _heartbeat_loop(s);
+    return ok(s);
+}
+
+fn _build_identify(token: string, intents: i32) -> *JsonValue {
+    let props: *JsonValue = JsonValue::object();
+    props.obj_set("os", JsonValue::string("linux"));
+    props.obj_set("browser", JsonValue::string("glicord"));
+    props.obj_set("device", JsonValue::string("glicord"));
+    let d: *JsonValue = JsonValue::object();
+    d.obj_set("token", JsonValue::string(token));
+    d.obj_set("intents", JsonValue::int(intents));
+    d.obj_set("properties", props);
+    let env: *JsonValue = JsonValue::object();
+    env.obj_set("op", JsonValue::int(OpCode::identify()));
+    env.obj_set("d", d);
+    return env;
+}
+
+fn _build_resume(token: string, session_id: string, last_seq: i32) -> *JsonValue {
+    let d: *JsonValue = JsonValue::object();
+    d.obj_set("token", JsonValue::string(token));
+    d.obj_set("session_id", JsonValue::string(session_id));
+    d.obj_set("seq", JsonValue::int(last_seq));
+    let env: *JsonValue = JsonValue::object();
+    env.obj_set("op", JsonValue::int(OpCode::resume()));
+    env.obj_set("d", d);
+    return env;
+}
+
+fn _reader_loop(s: *Shard) {
+    while (s.running.load() == 1) {
+        // Snapshot the ws under the lock so `close()` racing with us
+        // doesn't free it while we hold the pointer.
+        s.lock.lock();
+        let ws: *WebSocket = s.ws;
+        s.lock.unlock();
+        if (ws == null) {
+            break;
+        }
+        let r: !*WsMessage = ws.recv();
+        if (!r.ok) {
+            _emit_closed(s, 0);
+            break;
+        }
+        let m: *WsMessage = r.val;
+        let kind: i32 = m.kind;
+        if (kind == WsOp::close()) {
+            _emit_closed(s, m.close_code);
+            break;
+        }
+        if (kind == WsOp::ping()) {
+            let p: *WebSocket = s.ws;
+            if (p != null) {
+                s.lock.lock();
+                let _ig: !i32 = p.pong(m.text);
+                s.lock.unlock();
+            }
+            continue;
+        }
+        if (kind != WsOp::text()) {
+            continue;
+        }
+        let payload: *JsonValue = JsonValue::parse(m.text);
+        if ((payload == null) || (payload.kind != JSON_OBJECT)) {
+            continue;
+        }
+        _route_payload(s, payload);
+    }
+    s.running.store(0);
+    // Channel sender side: wake the consumer one last time so it can
+    // break out of its drain loop without needing a timeout.
+    let final_ev: *GatewayEvent = (malloc(sizeof(GatewayEvent)) as *GatewayEvent);
+    final_ev.kind = "__closed__";
+    final_ev.seq = 0;
+    final_ev.data = JsonValue::null();
+    final_ev.close_code = 0;
+    s.events.send(final_ev);
+}
+
+fn _emit_closed(s: *Shard, code: i32) {
+    let ev: *GatewayEvent = (malloc(sizeof(GatewayEvent)) as *GatewayEvent);
+    ev.kind = "__closed__";
+    ev.seq = 0;
+    ev.data = JsonValue::null();
+    ev.close_code = code;
+    s.events.send(ev);
+}
+
+fn _route_payload(s: *Shard, p: *JsonValue) {
+    let op_r: !i32 = p.get_int("op");
+    if (!op_r.ok) {
+        return;
+    }
+    let op: i32 = op_r.val;
+    if (op == OpCode::hello()) {
+        let d: *JsonValue = p.get("d");
+        let hb: !i32;
+        if (d != null) {
+            hb = d.get_int("heartbeat_interval");
+        } else {
+            hb = err("hello: missing d");
+        }
+        if hb.ok {
+            s.interval_ms = hb.val;
+        }
+        let ev: *GatewayEvent = (malloc(sizeof(GatewayEvent)) as *GatewayEvent);
+        ev.kind = "__hello__";
+        ev.seq = 0;
+        ev.data = p;
+        ev.close_code = 0;
+        s.events.send(ev);
+        return;
+    }
+    if (op == OpCode::heartbeat_ack()) {
+        // No event — the ACK is just liveness proof for the heartbeater.
+        return;
+    }
+    if (op == OpCode::heartbeat()) {
+        // Server asked for an out-of-band heartbeat.
+        let _ig: !i32 = s.heartbeat();
+        return;
+    }
+    if (op == OpCode::reconnect()) {
+        let ev: *GatewayEvent = (malloc(sizeof(GatewayEvent)) as *GatewayEvent);
+        ev.kind = "__reconnect__";
+        ev.seq = 0;
+        ev.data = p;
+        ev.close_code = 0;
+        s.events.send(ev);
+        return;
+    }
+    if (op == OpCode::invalid_session()) {
+        let ev: *GatewayEvent = (malloc(sizeof(GatewayEvent)) as *GatewayEvent);
+        ev.kind = "__invalid_session__";
+        ev.seq = 0;
+        ev.data = p;
+        ev.close_code = 0;
+        s.events.send(ev);
+        return;
+    }
+    if (op != OpCode::dispatch()) {
+        return;
+    }
+    // OP 0 dispatch: { op, s, t, d }
+    let seq_o: ?i32 = p.opt_int("s");
+    let mut seq_v: i32 = 0;
+    if seq_o.has {
+        seq_v = seq_o.val;
+        s.seq.store((seq_v as i64));
+    }
+    let t_o: ?string = p.opt_string("t");
+    let mut t: string = "";
+    if t_o.has {
+        t = t_o.val;
+    }
+    let d: *JsonValue = p.get("d");
+    if (t.eq("READY") && (d != null)) {
+        let r: !Ready = Ready::from_json(d);
+        if r.ok {
+            s.session_id = r.val.session_id;
+            s.resume_url = r.val.resume_gateway_url;
+        }
+    }
+    let ev: *GatewayEvent = (malloc(sizeof(GatewayEvent)) as *GatewayEvent);
+    ev.kind = t;
+    ev.seq = seq_v;
+    ev.data = d;
+    ev.close_code = 0;
+    s.events.send(ev);
+}
+
+fn _heartbeat_loop(s: *Shard) {
+    // Wait until HELLO lands and `interval_ms` is set. The reader sets
+    // it inline before sending the __hello__ event.
+    while ((s.running.load() == 1) && (s.interval_ms == 0)) {
+        sleep_ms(50);
+    }
+    while (s.running.load() == 1) {
+        let interval: i32 = s.interval_ms;
+        if (interval <= 0) {
+            break;
+        }
+        sleep_ms(interval);
+        if (s.running.load() != 1) {
+            break;
+        }
+        let r: !i32 = s.heartbeat();
+        if (!r.ok) {
+            break;
+        }
+    }
+}
