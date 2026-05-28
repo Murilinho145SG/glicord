@@ -11,12 +11,25 @@ libraries that depend on this one.
 
 ## Install
 
-```glide
-// glide.glide
-deps: vec_of(
-    git_dep("glicord", "https://github.com/Murilinho145SG/glicord", "main"),
-),
+Add the dep with the CLI:
+
+```sh
+glide add glicord https://github.com/Murilinho145SG/glicord main
 ```
+
+…or edit your `glide.glide` manifest directly:
+
+```glide
+let manifest: Package = Package {
+    name: "your_bot",
+    // ...
+    deps: vec_of(
+        Dep::git("glicord", "https://github.com/Murilinho145SG/glicord", "main"),
+    ),
+};
+```
+
+Then `glide fetch` to pull and `import glicord::gateway::*;` in your code.
 
 ## Quickstart
 
