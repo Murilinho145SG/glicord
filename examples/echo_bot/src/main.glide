@@ -1,0 +1,81 @@
+// Minimal glicord bot. Reads DISCORD_TOKEN from the environment,
+// connects to the gateway, and replies "pong" whenever someone sends
+// "!ping". Demonstrates the full happy path:
+//
+//   * Shard::connect + intents bitwise OR
+//   * draining shard.events with `match`-style dispatch on ev.kind
+//   * ev.as_message() for typed access to dispatch payloads
+//   * reconnect() + is_recoverable_close_code() for the resume loop
+//   * RestClient::create_message for outbound REST calls
+//
+// Run from this directory:
+//
+//   $env:DISCORD_TOKEN = "..."     # PowerShell
+//   glide run
+
+import stdlib::env::*;
+import glicord::gateway::*;
+import glicord::rest::*;
+import glicord::model::*;
+
+fn main() -> i32 {
+    let token: string = env_get("DISCORD_TOKEN");
+    if token.eq("") {
+        println!("DISCORD_TOKEN env var is empty — set it and try again.");
+        return 1;
+    }
+
+    let intents: i32 = Intents::guilds()
+                     | Intents::guild_messages()
+                     | Intents::message_content();
+
+    let rs: !*Shard = Shard::connect(token, intents);
+    if !rs.ok { println!("connect:", rs.err); return 1; }
+    let mut shard: *Shard = rs.val;
+
+    let rest: *RestClient = RestClient::new(token);
+
+    while true {
+        let ev: *GatewayEvent = shard.events.recv();
+
+        if ev.kind.eq("__closed__") {
+            println!("gateway closed with code", ev.close_code);
+            if !is_recoverable_close_code(ev.close_code) {
+                println!("close code is fatal — exiting");
+                break;
+            }
+            sleep_ms(2000);
+            let rr: !*Shard = reconnect(shard, token, intents);
+            if !rr.ok { println!("reconnect:", rr.err); break; }
+            shard = rr.val;
+            continue;
+        }
+
+        if ev.kind.eq("__hello__") {
+            println!("hello received, heartbeating");
+            continue;
+        }
+
+        if ev.kind.eq("READY") {
+            let r: !Ready = ev.as_ready();
+            if r.ok { println!("ready — session", r.val.session_id); }
+            continue;
+        }
+
+        if ev.kind.eq("MESSAGE_CREATE") {
+            let m: !Message = ev.as_message();
+            if !m.ok { continue; }
+            let msg: Message = m.val;
+            // Skip bot messages so we don't echo ourselves.
+            if msg.author.bot.has && msg.author.bot.val { continue; }
+            if !msg.content.eq("!ping") { continue; }
+            let r: !Message = rest.create_message(msg.channel_id, "pong");
+            if !r.ok { println!("reply failed:", r.err); }
+            continue;
+        }
+    }
+
+    shard.close();
+    rest.free();
+    return 0;
+}

@@ -1,0 +1,11 @@
+let manifest: Package = Package {
+    name:        "echo_bot",
+    version:     "0.1.0",
+    description: "Minimal glicord bot — replies 'pong' to '!ping'",
+    author:      "Murilinho145SG",
+    license:     "MIT",
+    bin:         "src/main.glide",
+    deps: vec_of(
+        Dep::path("glicord", "../.."),
+    ),
+};
