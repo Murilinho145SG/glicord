@@ -1,0 +1,11 @@
+let manifest: Package = Package {
+    name:        "glicord",
+    version:     "0.1.0",
+    description: "",
+    author:      "Murilinho145SG",
+    license:     "MIT",
+    repository:  "https://github.com/Murilinho145SG/glicord",
+    bin:         "",
+    deps: vec_of(
+    ),
+};

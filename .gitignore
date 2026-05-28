@@ -1,0 +1,26 @@
+# Glide build output
+/build
+/target
+/glide_modules
+
+# Compiler intermediates + temp executables
+*.__glide.c
+__glide_run_tmp*
+__glide_test_run*
+__glide_bench_run*
+__glide_golden*
+
+# Native build artefacts
+*.exe
+*.pdb
+*.dll
+*.dylib
+*.so
+a.out
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
