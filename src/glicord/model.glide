@@ -1,0 +1,175 @@
+import stdlib::json;
+
+// A Discord user. The minimal field set for v0.1; embed/member/etc.
+// are kept on the raw `*JsonValue` event payload until a caller needs
+// them.
+pub struct User {
+    id: string,
+    username: string,
+    discriminator: ?string,
+    global_name: ?string,
+    avatar: ?string,
+    bot: ?bool,
+    system: ?bool,
+}
+
+impl User {
+    fn from_json(v: *JsonValue) -> !User {
+        if ((v == null) || (v.kind != JSON_OBJECT)) {
+            return err("user: not an object");
+        }
+        return ok(User { id: v.get_string("id")?, username: v.get_string("username")?, discriminator: v.opt_string("discriminator"), global_name: v.opt_string("global_name"), avatar: v.opt_string("avatar"), bot: v.opt_bool("bot"), system: v.opt_bool("system") });
+    }
+
+    fn to_json(self: *User) -> *JsonValue {
+        let o: *JsonValue = JsonValue::object();
+        o.obj_set("id", JsonValue::string(self.id));
+        o.obj_set("username", JsonValue::string(self.username));
+        if self.discriminator.has {
+            o.obj_set("discriminator", JsonValue::string(self.discriminator.val));
+        }
+        if self.global_name.has {
+            o.obj_set("global_name", JsonValue::string(self.global_name.val));
+        }
+        if self.avatar.has {
+            o.obj_set("avatar", JsonValue::string(self.avatar.val));
+        }
+        if self.bot.has {
+            o.obj_set("bot", JsonValue::bool(self.bot.val));
+        }
+        if self.system.has {
+            o.obj_set("system", JsonValue::bool(self.system.val));
+        }
+        return o;
+    }
+}
+
+// A guild text/voice/etc channel. `kind` matches Discord's channel
+// type enum (0 GUILD_TEXT, 1 DM, 2 GUILD_VOICE, ...).
+pub struct Channel {
+    id: string,
+    kind: i32,
+    name: ?string,
+    guild_id: ?string,
+    parent_id: ?string,
+    topic: ?string,
+    nsfw: ?bool,
+}
+
+impl Channel {
+    fn from_json(v: *JsonValue) -> !Channel {
+        if ((v == null) || (v.kind != JSON_OBJECT)) {
+            return err("channel: not an object");
+        }
+        return ok(Channel { id: v.get_string("id")?, kind: v.get_int("type")?, name: v.opt_string("name"), guild_id: v.opt_string("guild_id"), parent_id: v.opt_string("parent_id"), topic: v.opt_string("topic"), nsfw: v.opt_bool("nsfw") });
+    }
+
+    fn to_json(self: *Channel) -> *JsonValue {
+        let o: *JsonValue = JsonValue::object();
+        o.obj_set("id", JsonValue::string(self.id));
+        o.obj_set("type", JsonValue::int(self.kind));
+        if self.name.has {
+            o.obj_set("name", JsonValue::string(self.name.val));
+        }
+        if self.guild_id.has {
+            o.obj_set("guild_id", JsonValue::string(self.guild_id.val));
+        }
+        if self.parent_id.has {
+            o.obj_set("parent_id", JsonValue::string(self.parent_id.val));
+        }
+        if self.topic.has {
+            o.obj_set("topic", JsonValue::string(self.topic.val));
+        }
+        if self.nsfw.has {
+            o.obj_set("nsfw", JsonValue::bool(self.nsfw.val));
+        }
+        return o;
+    }
+}
+
+// A message dispatched on a channel. `author` is parsed eagerly since
+// almost every consumer wants it; `member`, `mentions`, `embeds`,
+// `attachments` live on the raw event JSON for now.
+pub struct Message {
+    id: string,
+    channel_id: string,
+    guild_id: ?string,
+    author: User,
+    content: string,
+    tts: ?bool,
+    pinned: ?bool,
+}
+
+impl Message {
+    fn from_json(v: *JsonValue) -> !Message {
+        if ((v == null) || (v.kind != JSON_OBJECT)) {
+            return err("message: not an object");
+        }
+        let auth: *JsonValue = v.get("author");
+        if (auth == null) {
+            return err("message: missing author");
+        }
+        let u: !User = User::from_json(auth);
+        if (!u.ok) {
+            return err(u.err);
+        }
+        return ok(Message { id: v.get_string("id")?, channel_id: v.get_string("channel_id")?, guild_id: v.opt_string("guild_id"), author: u.val, content: v.get_string("content")?, tts: v.opt_bool("tts"), pinned: v.opt_bool("pinned") });
+    }
+
+    fn to_json(self: *Message) -> *JsonValue {
+        let o: *JsonValue = JsonValue::object();
+        o.obj_set("id", JsonValue::string(self.id));
+        o.obj_set("channel_id", JsonValue::string(self.channel_id));
+        if self.guild_id.has {
+            o.obj_set("guild_id", JsonValue::string(self.guild_id.val));
+        }
+        o.obj_set("author", (&self.author).to_json());
+        o.obj_set("content", JsonValue::string(self.content));
+        if self.tts.has {
+            o.obj_set("tts", JsonValue::bool(self.tts.val));
+        }
+        if self.pinned.has {
+            o.obj_set("pinned", JsonValue::bool(self.pinned.val));
+        }
+        return o;
+    }
+}
+
+// READY payload — the first event after IDENTIFY succeeds. Holds the
+// session bookkeeping the shard needs to RESUME on disconnect.
+pub struct Ready {
+    v: i32,
+    session_id: string,
+    resume_gateway_url: string,
+    application_id: ?string,
+}
+
+impl Ready {
+    fn from_json(v: *JsonValue) -> !Ready {
+        if ((v == null) || (v.kind != JSON_OBJECT)) {
+            return err("ready: not an object");
+        }
+        let app_id: ?string = none();
+        let app: *JsonValue = v.get("application");
+        if ((app != null) && (app.kind == JSON_OBJECT)) {
+            let id: *JsonValue = app.get("id");
+            if ((id != null) && (id.kind == JSON_STRING)) {
+                app_id = some(id.s);
+            }
+        }
+        return ok(Ready { v: v.get_int("v")?, session_id: v.get_string("session_id")?, resume_gateway_url: v.get_string("resume_gateway_url")?, application_id: app_id });
+    }
+
+    fn to_json(self: *Ready) -> *JsonValue {
+        let o: *JsonValue = JsonValue::object();
+        o.obj_set("v", JsonValue::int(self.v));
+        o.obj_set("session_id", JsonValue::string(self.session_id));
+        o.obj_set("resume_gateway_url", JsonValue::string(self.resume_gateway_url));
+        if self.application_id.has {
+            let app: *JsonValue = JsonValue::object();
+            app.obj_set("id", JsonValue::string(self.application_id.val));
+            o.obj_set("application", app);
+        }
+        return o;
+    }
+}
