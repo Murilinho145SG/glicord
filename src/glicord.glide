@@ -1,0 +1,46 @@
+// glicord — a low-level core for talking to Discord. We intentionally
+// do **not** ship a command dispatcher, slash-command registry, or
+// cache implementation; pick one of those up from a downstream
+// framework, or build your own on top of these three modules:
+//
+//   * `glicord::model`   — typed domain structs (User, Channel,
+//                          Message, Ready) with `JsonBind` impls.
+//   * `glicord::gateway` — `Shard`, intents, op codes, and the raw
+//                          event channel.
+//   * `glicord::rest`    — `RestClient` with 429 retry + a handful of
+//                          common routes.
+//
+// Minimal end-to-end example:
+//
+// ```glide
+// import stdlib::env::*;
+// import glicord::gateway::*;
+// import glicord::rest::*;
+//
+// fn main() -> i32 {
+//     let token: string = env_get("DISCORD_TOKEN");
+//     let intents: i32 = Intents::guilds()
+//                      | Intents::guild_messages()
+//                      | Intents::message_content();
+//
+//     let rs: !*Shard = Shard::connect(token, intents);
+//     if !rs.ok { println!("connect:", rs.err); return 1; }
+//     let shard: *Shard = rs.val;
+//
+//     let rest: *RestClient = RestClient::new(token);
+//
+//     loop {
+//         let ev: *GatewayEvent = shard.events.recv();
+//         if ev.kind.eq("__closed__") { break; }
+//         if ev.kind.eq("MESSAGE_CREATE") {
+//             // ev.data is the raw payload — pass it through model::Message
+//             // when you need the structured form.
+//         }
+//     }
+//     rest.free();
+//     return 0;
+// }
+// ```
+
+/// Library version. Bumped by hand on release.
+pub const GLICORD_VERSION: string = "0.1.0";
