@@ -1,0 +1,172 @@
+import stdlib::http::client;
+import stdlib::http;
+import stdlib::json;
+import stdlib::time;
+import glicord::model;
+
+const DISCORD_API_BASE: string = "https://discord.com/api/v10";
+const DEFAULT_USER_AGENT: string = "DiscordBot (https://github.com/Murilinho145SG/glicord, 0.1.0)";
+
+// Persistent REST client. One per bot — keep it around. Cheap to
+// construct but each request still pays a fresh TCP/TLS handshake
+// under the hood until stdlib::http::client gains keep-alive.
+pub struct RestClient {
+    token: string,
+    user_agent: string,
+    base_url: string,
+    http: *HttpClient,
+    max_retries: i32,
+}
+
+impl RestClient {
+    pub fn new(token: string) -> *RestClient {
+        let http: *HttpClient = HttpClient::new();
+        http.user_agent = DEFAULT_USER_AGENT;
+        http.timeout_ms = 30000;
+        let r: *RestClient = (malloc(sizeof(RestClient)) as *RestClient);
+        r.token = token;
+        r.user_agent = DEFAULT_USER_AGENT;
+        r.base_url = DISCORD_API_BASE;
+        r.http = http;
+        r.max_retries = 3;
+        return r;
+    }
+
+    pub fn free(self: *RestClient) {
+        free((self.http as *void));
+        free((self as *void));
+    }
+
+    pub fn request(self: *RestClient, method: string, path: string, body: *JsonValue) -> !*JsonValue {
+        let url: string = self.base_url.concat(path);
+        let mut attempt: i32 = 0;
+        while (attempt <= self.max_retries) {
+            let req: *HttpClientRequest = HttpClientRequest::new(method, url);
+            req.set("Authorization", "Bot ".concat(self.token));
+            req.set("User-Agent", self.user_agent);
+            req.set("Accept", "application/json");
+            if (body != null) {
+                req.set("Content-Type", "application/json");
+                req.body_str(body.emit());
+            }
+            let r: !*HttpResponse = self.http.do(req);
+            free((req as *void));
+            if (!r.ok) {
+                return err(r.err);
+            }
+            let resp: *HttpResponse = r.val;
+            if (resp.status == 429) {
+                let retry_after: i32 = _parse_retry_after_ms(resp.header("Retry-After"));
+                sleep_ms(retry_after);
+                attempt = (attempt + 1);
+                continue;
+            }
+            if ((resp.status >= 200) && (resp.status < 300)) {
+                if (resp.body.len() == 0) {
+                    return ok(JsonValue::null());
+                }
+                return ok(JsonValue::parse(resp.body));
+            }
+            // Other 4xx / 5xx — surface the upstream payload so the
+            // caller can pull `code` / `message` out of it.
+            return err(format!("discord rest {}: {}", resp.status, resp.body));
+        }
+        return err("discord rest: retry budget exhausted (429 loop)");
+    }
+
+    pub fn get_current_user(self: *RestClient) -> !User {
+        let r: !*JsonValue = self.request("GET", "/users/@me", null);
+        if (!r.ok) {
+            return err(r.err);
+        }
+        return User::from_json(r.val);
+    }
+
+    pub fn create_message(self: *RestClient, channel_id: string, content: string) -> !Message {
+        let body: *JsonValue = JsonValue::object();
+        body.obj_set("content", JsonValue::string(content));
+        let path: string = "/channels/".concat(channel_id).concat("/messages");
+        let r: !*JsonValue = self.request("POST", path, body);
+        if (!r.ok) {
+            return err(r.err);
+        }
+        return Message::from_json(r.val);
+    }
+
+    pub fn edit_message(self: *RestClient, channel_id: string, message_id: string, content: string) -> !Message {
+        let body: *JsonValue = JsonValue::object();
+        body.obj_set("content", JsonValue::string(content));
+        let path: string = "/channels/".concat(channel_id).concat("/messages/").concat(message_id);
+        let r: !*JsonValue = self.request("PATCH", path, body);
+        if (!r.ok) {
+            return err(r.err);
+        }
+        return Message::from_json(r.val);
+    }
+
+    pub fn delete_message(self: *RestClient, channel_id: string, message_id: string) -> !i32 {
+        let path: string = "/channels/".concat(channel_id).concat("/messages/").concat(message_id);
+        let r: !*JsonValue = self.request("DELETE", path, null);
+        if (!r.ok) {
+            return err(r.err);
+        }
+        return ok(204);
+    }
+
+    pub fn get_channel(self: *RestClient, channel_id: string) -> !Channel {
+        let r: !*JsonValue = self.request("GET", "/channels/".concat(channel_id), null);
+        if (!r.ok) {
+            return err(r.err);
+        }
+        return Channel::from_json(r.val);
+    }
+
+    pub fn create_dm(self: *RestClient, recipient_id: string) -> !Channel {
+        let body: *JsonValue = JsonValue::object();
+        body.obj_set("recipient_id", JsonValue::string(recipient_id));
+        let r: !*JsonValue = self.request("POST", "/users/@me/channels", body);
+        if (!r.ok) {
+            return err(r.err);
+        }
+        return Channel::from_json(r.val);
+    }
+}
+
+// Discord sends Retry-After in seconds as a decimal (e.g. "1.5"); also
+// accepts an integer ("1"). Returns milliseconds.
+fn _parse_retry_after_ms(s: string) -> i32 {
+    if s.eq("") {
+        return 1000;
+    }
+    let dot: i32 = s.index_of(".");
+    if (dot < 0) {
+        let pr: !i32 = s.try_parse_int();
+        if (!pr.ok) {
+            return 1000;
+        }
+        return (pr.val * 1000);
+    }
+    let whole_s: string = s.substring(0, dot);
+    let frac_s: string = s.substring((dot + 1), s.len());
+    let mut whole: i32 = 0;
+    let wr: !i32 = whole_s.try_parse_int();
+    if wr.ok {
+        whole = wr.val;
+    }
+    // Take up to 3 digits of fractional precision (ms).
+    let mut frac_ms: i32 = 0;
+    let mut k: i32 = 0;
+    while ((k < 3) && (k < frac_s.len())) {
+        let d: i32 = (frac_s.at(k).to_int() - 48);
+        if ((d < 0) || (d > 9)) {
+            break;
+        }
+        frac_ms = ((frac_ms * 10) + d);
+        k = (k + 1);
+    }
+    while (k < 3) {
+        frac_ms = (frac_ms * 10);
+        k = (k + 1);
+    }
+    return ((whole * 1000) + frac_ms);
+}
