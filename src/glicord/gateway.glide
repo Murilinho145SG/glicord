@@ -153,6 +153,46 @@ pub struct GatewayEvent {
     close_code: i32,
 }
 
+impl GatewayEvent {
+    /// Parse `data` as a Discord [`Message`] payload. Call only on
+    /// MESSAGE_CREATE / MESSAGE_UPDATE dispatches; on anything else
+    /// this returns the underlying `JsonBind::from_json` error.
+    ///
+    /// ```glide
+    /// if ev.kind.eq("MESSAGE_CREATE") {
+    ///     let m: !Message = ev.as_message();
+    ///     if m.ok { println!(m.val.author.username, ":", m.val.content); }
+    /// }
+    /// ```
+    pub fn as_message(self: *GatewayEvent) -> !Message {
+        if self.data == null { return err("event has no data"); }
+        return Message::from_json(self.data);
+    }
+
+    /// Parse `data` as a [`User`] payload. Useful for USER_UPDATE
+    /// and any custom field-extraction needs.
+    pub fn as_user(self: *GatewayEvent) -> !User {
+        if self.data == null { return err("event has no data"); }
+        return User::from_json(self.data);
+    }
+
+    /// Parse `data` as a [`Channel`] payload. Call on
+    /// CHANNEL_CREATE / CHANNEL_UPDATE / CHANNEL_DELETE / etc.
+    pub fn as_channel(self: *GatewayEvent) -> !Channel {
+        if self.data == null { return err("event has no data"); }
+        return Channel::from_json(self.data);
+    }
+
+    /// Parse `data` as the [`Ready`] payload — call only on the
+    /// READY dispatch. Note the shard captures `session_id` and
+    /// `resume_gateway_url` from READY automatically; you normally
+    /// don't need to read those out yourself.
+    pub fn as_ready(self: *GatewayEvent) -> !Ready {
+        if self.data == null { return err("event has no data"); }
+        return Ready::from_json(self.data);
+    }
+}
+
 // One Discord gateway connection. Constructed via `Shard::connect`;
 // the consumer drains `shard.events` until it sees `"__closed__"`.
 // 
