@@ -217,6 +217,69 @@ impl Shard {
     }
 }
 
+// ---- reconnect helpers -------------------------------------------------
+
+/// Whether the gateway close code is safe to reconnect from. Fatal
+/// codes (4004 auth failed, 4010 invalid shard, 4011 sharding required,
+/// 4012 invalid API version, 4013/4014 invalid/disallowed intents)
+/// indicate the caller's config is broken — reconnecting in a loop
+/// would just hammer Discord and earn an IP ban. Code `0` is the
+/// transport-level disconnect we emit when `ws.recv()` fails; it is
+/// always recoverable. Unknown codes default to recoverable so future
+/// gateway versions don't surprise us.
+///
+/// ```glide
+/// if ev.kind.eq("__closed__") && !is_recoverable_close_code(ev.close_code) {
+///     println!("fatal close:", ev.close_code);
+///     return 1;
+/// }
+/// ```
+pub fn is_recoverable_close_code(code: i32) -> bool {
+    if code == 0 { return true; }
+    if code == 1000 || code == 1001 { return true; }
+    if code == 4004 { return false; }
+    if code == 4010 { return false; }
+    if code == 4011 { return false; }
+    if code == 4012 { return false; }
+    if code == 4013 { return false; }
+    if code == 4014 { return false; }
+    return true;
+}
+
+/// Open a fresh gateway session after a previous shard died. Tries
+/// `Shard::resume` first when the dead shard captured a session
+/// (`session_id` + `resume_url` set by READY), and falls back to a
+/// full IDENTIFY when there's no resumable state or RESUME itself
+/// fails on the wire.
+///
+/// `dead` is read-only here — call `dead.close()` separately if you
+/// haven't already (the helper does not free or modify it).
+///
+/// ```glide
+/// loop {
+///     let ev: *GatewayEvent = shard.events.recv();
+///     if ev.kind.eq("__closed__") {
+///         if !is_recoverable_close_code(ev.close_code) { break; }
+///         sleep_ms(2000);
+///         let r: !*Shard = reconnect(shard, token, intents);
+///         if !r.ok { println!("reconnect:", r.err); break; }
+///         shard = r.val;
+///         continue;
+///     }
+///     // ... handle ev ...
+/// }
+/// ```
+pub fn reconnect(dead: *Shard, token: string, intents: i32) -> !*Shard {
+    let sid: string = dead.session_id;
+    let url: string = dead.resume_url;
+    let seq: i32 = dead.seq.load() as i32;
+    if !sid.eq("") && !url.eq("") {
+        let r: !*Shard = Shard::resume(token, intents, url, sid, seq);
+        if r.ok { return ok(r.val); }
+    }
+    return Shard::connect(token, intents);
+}
+
 // Ownership of `ev_chan` transfers to the returned `*Shard` on the ok
 // path, which closes it from `Shard::close`. The err paths close it
 // explicitly. The lint can't model ownership transfer through a
